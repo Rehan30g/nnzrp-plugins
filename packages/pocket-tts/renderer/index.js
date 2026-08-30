@@ -162,15 +162,6 @@ async function loadConfig() {
   return normalizeCfg(raw);
 }
 
-async function setCfg(key, value) {
-  cfg[key] = value;
-  try {
-    await host.storage.set(key, value);
-  } catch (e) {
-    host.log('failed to save config', key, e);
-  }
-}
-
 // ---------------------------------------------------------------- clone library
 
 function slugify(name) {
@@ -981,15 +972,16 @@ async function onAssistantChunk(payload) {
 }
 
 // ---------------------------------------------------------------- settings UI
-
-const INPUT_STYLE =
-  'width:100%;box-sizing:border-box;padding:0.5rem 0.65rem;background:var(--bg-surface);' +
-  'color:var(--text-main);border:1px solid var(--border-light);border-radius:var(--radius-md);font:inherit;';
+//
+// Declarative: host.ui.registerSettings(schema) renders + persists every field
+// to host.storage under `field.key` (the same keys loadConfig() reads on
+// activate). No DOM code for the plain fields. `onChange` keeps the in-memory
+// `cfg` live; `custom` hosts the voice-clone library (dynamic list + file
+// upload, which a flat field can't express).
 
 const BTN_STYLE =
-  'padding:0.5rem 0.9rem;background:var(--bg-surface);color:var(--accent-primary);' +
+  'padding:0.45rem 0.85rem;background:var(--bg-surface);color:var(--accent-primary);' +
   'border:1px solid var(--border-light);border-radius:var(--radius-md);font:inherit;font-weight:600;cursor:pointer;';
-
 const HELP_STYLE = 'font-size:0.78rem;color:var(--text-dim);line-height:1.45;';
 
 function el(tag, opts) {
@@ -1009,176 +1001,62 @@ function el(tag, opts) {
   return node;
 }
 
-function fieldBlock(labelText, control, helpText) {
-  const block = el('div', { style: 'display:flex;flex-direction:column;gap:0.3rem;' });
-  block.appendChild(el('label', {
-    textContent: labelText,
-    style: 'font-size:0.85rem;font-weight:600;color:var(--text-main);'
-  }));
-  block.appendChild(control);
-  if (helpText) block.appendChild(el('div', { textContent: helpText, style: HELP_STYLE }));
-  return block;
-}
-
-function toggleBlock(text, checked, onChange, helpText) {
-  const row = el('label', {
-    style: 'display:flex;align-items:center;gap:0.55rem;cursor:pointer;font-size:0.9rem;color:var(--text-main);'
-  });
-  const cb = el('input', { type: 'checkbox', checked: !!checked });
-  cb.addEventListener('change', () => onChange(cb.checked));
-  row.appendChild(cb);
-  row.appendChild(el('span', { textContent: text }));
-
-  const block = el('div', { style: 'display:flex;flex-direction:column;gap:0.3rem;' });
-  block.appendChild(row);
-  if (helpText) block.appendChild(el('div', { textContent: helpText, style: HELP_STYLE }));
-  return block;
-}
-
-function cloneListEl() {
-  const box = el('div', { style: 'display:flex;flex-direction:column;gap:0.4rem;' });
-  if (!clones.length) {
-    box.appendChild(el('div', { textContent: 'No voice clones yet.', style: HELP_STYLE }));
-    return box;
-  }
-  for (const c of clones) {
-    const row = el('div', {
-      style: 'display:flex;align-items:center;gap:0.6rem;padding:0.4rem 0.55rem;border:1px solid var(--border-light);' +
-        'border-radius:var(--radius-md);background:var(--bg-surface);'
-    });
-    row.appendChild(el('span', {
-      textContent: c.name + '  (' + c.slug + '.wav)',
-      style: 'flex:1;font-size:0.85rem;color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'
-    }));
-    const del = el('button', { type: 'button', textContent: 'Delete', style: BTN_STYLE + 'color:var(--accent-rose);padding:0.35rem 0.7rem;' });
-    del.addEventListener('click', async () => {
-      del.disabled = true;
-      await removeClone(c.slug);
-      const fresh = cloneListEl();
-      box.replaceWith(fresh);
-    });
-    row.appendChild(del);
-    box.appendChild(row);
-  }
-  return box;
-}
-
-function renderSettings(container) {
-  container.textContent = '';
-
-  const wrap = el('div', {
-    style: 'display:flex;flex-direction:column;gap:1.1rem;max-width:560px;padding:0.5rem 0;color:var(--text-main);'
-  });
-
-  wrap.appendChild(el('p', {
-    textContent:
-      'The Pocket TTS server runs separately (pip install pocket-tts, then pocket-tts serve). ' +
-      'This plugin is only an HTTP client and never starts the server. See github.com/kyutai-labs/pocket-tts.',
-    style: HELP_STYLE + 'margin:0;'
-  }));
-
-  // Server URL
-  const urlInput = el('input', {
-    type: 'text', value: cfg.serverUrl, spellcheck: false, autocapitalize: 'off', style: INPUT_STYLE
-  });
-  urlInput.addEventListener('change', () => {
-    const v = urlInput.value.trim().replace(/\/+$/, '') || DEFAULTS.serverUrl;
-    urlInput.value = v;
-    setCfg('serverUrl', v);
-  });
-  wrap.appendChild(fieldBlock('Server URL', urlInput, 'Default: ' + DEFAULTS.serverUrl));
-
-  // Test connection
-  const testBtn = el('button', { type: 'button', textContent: 'Test connection', style: BTN_STYLE });
-  const testResult = el('span', { style: 'font-size:0.85rem;color:var(--text-dim);' });
-  const testRow = el('div', {
-    style: 'display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;', children: [testBtn, testResult]
-  });
-  testBtn.addEventListener('click', async () => {
-    testBtn.disabled = true;
-    testResult.style.color = 'var(--text-dim)';
-    testResult.textContent = 'Checking...';
-    const base = urlInput.value.trim().replace(/\/+$/, '') || DEFAULTS.serverUrl;
-    try {
-      const r = await host.net.fetch(base + '/health', { method: 'GET' });
-      const j = await r.json().catch(() => null);
-      if (r.ok && j && j.status === 'healthy') {
-        testResult.style.color = 'var(--accent-emerald)';
-        testResult.textContent = 'Server is up (healthy).';
-      } else {
-        testResult.style.color = 'var(--accent-rose)';
-        testResult.textContent = 'Server responded but is not healthy (HTTP ' + r.status + ').';
+function buildSettingsSchema() {
+  return {
+    title: 'Voice',
+    sections: [
+      {
+        description:
+          'The Pocket TTS server runs separately (pip install pocket-tts, then pocket-tts serve). ' +
+          'This plugin is only an HTTP client and never starts it. See github.com/kyutai-labs/pocket-tts.',
+        fields: [
+          { key: 'serverUrl', type: 'text', label: 'Server URL', default: DEFAULTS.serverUrl, placeholder: DEFAULTS.serverUrl, help: 'Where the Pocket TTS server listens.' }
+        ]
+      },
+      {
+        title: 'Playback',
+        fields: [
+          { key: 'autoplay', type: 'toggle', label: 'Play automatically when a character reply finishes', default: DEFAULTS.autoplay, help: 'When off, voice only plays via the button on each message.' },
+          { key: 'streamChunks', type: 'toggle', label: 'Play sentence by sentence (start sooner)', default: DEFAULTS.streamChunks, help: 'The reply is split per sentence and synthesised in order while the previous one plays. Turn off for one whole file.' },
+          { key: 'speakWhileStreaming', type: 'toggle', label: 'Read while the response is still streaming', default: DEFAULTS.speakWhileStreaming, help: "Start reading each sentence as soon as it is complete. 'Dialogue only' mode still waits for the full reply." },
+          { key: 'readMode', type: 'select', label: 'Read mode', default: DEFAULTS.readMode, options: [{ value: 'full', label: 'Whole reply text' }, { value: 'dialogue', label: 'Only dialogue inside quotes' }], help: 'Dialogue mode falls back to the whole text when there are no quotes.' },
+          { key: 'stopOnNew', type: 'toggle', label: 'Stop the currently playing audio when a new reply arrives', default: DEFAULTS.stopOnNew },
+          { key: 'defaultVoice', type: 'select', label: 'Default voice', default: DEFAULTS.defaultVoice, options: BUILTIN_VOICES.map((v) => ({ value: v, label: v })), help: BUILTIN_VOICES.length + ' built-in Pocket TTS voices. Used when a character has not picked its own.' }
+        ]
       }
-    } catch (e) {
-      testResult.style.color = 'var(--accent-rose)';
-      testResult.textContent = 'Cannot connect. Start the Pocket TTS server: pocket-tts serve';
-    } finally {
-      testBtn.disabled = false;
+    ],
+    actions: [
+      { id: 'test', label: 'Test connection', onClick: testConnection }
+    ],
+    custom: renderCloneLibrary,
+    onChange: (key, value) => {
+      cfg[key] = key === 'serverUrl'
+        ? (String(value || '').trim().replace(/\/+$/, '') || DEFAULTS.serverUrl)
+        : value;
     }
-  });
-  wrap.appendChild(fieldBlock('Server status', testRow, null));
+  };
+}
 
-  // Autoplay
-  wrap.appendChild(toggleBlock(
-    'Play automatically when a character reply finishes',
-    cfg.autoplay,
-    (v) => setCfg('autoplay', v),
-    'When off, voice only plays via the button on each message.'
-  ));
+async function testConnection(ctx) {
+  const base = String(ctx.get('serverUrl') || cfg.serverUrl || DEFAULTS.serverUrl).trim().replace(/\/+$/, '');
+  try {
+    const r = await host.net.fetch(base + '/health', { method: 'GET' });
+    const j = await r.json().catch(() => null);
+    if (r.ok && j && j.status === 'healthy') host.ui.toast.success('Pocket TTS server is up (healthy).');
+    else host.ui.toast.error('Server responded but is not healthy (HTTP ' + (r ? r.status : '?') + ').');
+  } catch (e) {
+    host.ui.toast.error('Cannot connect to ' + base + '. Start it with: pocket-tts serve');
+  }
+}
 
-  // Stream chunks (near-realtime)
-  wrap.appendChild(toggleBlock(
-    'Play sentence by sentence (start sooner)',
-    cfg.streamChunks,
-    (v) => setCfg('streamChunks', v),
-    'The reply is split per sentence and synthesised in order while the previous one plays — ' +
-    'the first audio comes out almost instantly instead of waiting for the whole clip. Turn off for one whole file.'
-  ));
-
-  // Speak while the reply is still streaming
-  wrap.appendChild(toggleBlock(
-    'Read while the response is still streaming',
-    cfg.speakWhileStreaming,
-    (v) => setCfg('speakWhileStreaming', v),
-    "Start reading each sentence as soon as it is complete, without waiting for the full reply. " +
-    "'Dialogue only' mode still waits for the reply to finish."
-  ));
-
-  // Read mode
-  const modeSel = el('select', { style: INPUT_STYLE });
-  modeSel.appendChild(el('option', { value: 'full', textContent: 'Whole reply text' }));
-  modeSel.appendChild(el('option', { value: 'dialogue', textContent: 'Only dialogue inside quotes' }));
-  modeSel.value = cfg.readMode;
-  modeSel.addEventListener('change', () => setCfg('readMode', modeSel.value === 'dialogue' ? 'dialogue' : 'full'));
-  wrap.appendChild(fieldBlock('Read mode', modeSel, 'Dialogue mode falls back to the whole text when there are no quotes.'));
-
-  // Stop on new
-  wrap.appendChild(toggleBlock(
-    'Stop the currently playing audio when a new reply arrives',
-    cfg.stopOnNew,
-    (v) => setCfg('stopOnNew', v),
-    null
-  ));
-
-  // Default voice
-  const voiceSel = el('select', { style: INPUT_STYLE });
-  for (const v of BUILTIN_VOICES) voiceSel.appendChild(el('option', { value: v, textContent: v }));
-  voiceSel.value = BUILTIN_VOICES.indexOf(cfg.defaultVoice) >= 0 ? cfg.defaultVoice : DEFAULTS.defaultVoice;
-  voiceSel.addEventListener('change', () => setCfg('defaultVoice', voiceSel.value));
-  wrap.appendChild(fieldBlock(
-    'Default voice',
-    voiceSel,
-    'Used when a character has not picked its own voice. ' + BUILTIN_VOICES.length + ' built-in Pocket TTS voices.'
-  ));
-
-  // Voice-clone library
-  const cloneSection = el('div', { style: 'display:flex;flex-direction:column;gap:0.5rem;border-top:1px solid var(--border-light);padding-top:0.9rem;' });
-  cloneSection.appendChild(el('label', {
-    textContent: 'Voice clone', style: 'font-size:0.85rem;font-weight:600;color:var(--text-main);'
-  }));
-  cloneSection.appendChild(el('div', {
-    textContent: 'Upload a .wav file (mono, roughly 10-20 seconds). The file is stored in the plugin data directory, ' +
-      'then selectable per character in the character form (the "Clone: ..." option) and sent to the server as the voice_wav file part.',
+// Escape-hatch DOM slot for the schema: the voice-clone library (file upload +
+// dynamic list). Re-renders itself in place after an add/delete.
+function renderCloneLibrary(slot, ctx) {
+  slot.innerHTML = '';
+  const box = el('div', { style: 'display:flex;flex-direction:column;gap:0.6rem;border-top:1px solid var(--border-light);padding-top:1rem;' });
+  box.appendChild(el('div', { textContent: 'Voice clone', style: 'font-size:0.9rem;font-weight:700;color:var(--text-main);' }));
+  box.appendChild(el('div', {
+    textContent: 'Upload a .wav file (mono, ~10-20s). Stored in the plugin data dir, then offered as a "Clone: ..." option in each character\'s Voice field and sent to the server as the voice_wav part.',
     style: HELP_STYLE
   }));
 
@@ -1192,17 +1070,28 @@ function renderSettings(container) {
     uploadBtn.disabled = true;
     await addClone(f);
     uploadBtn.disabled = false;
-    const fresh = cloneListEl();
-    listHolder.replaceWith(fresh);
-    listHolder = fresh;
+    renderCloneLibrary(slot, ctx);
   });
-  cloneSection.appendChild(el('div', { style: 'display:flex;gap:0.5rem;align-items:center;', children: [uploadBtn, fileInput] }));
+  box.appendChild(el('div', { style: 'display:flex;gap:0.5rem;align-items:center;', children: [uploadBtn, fileInput] }));
 
-  let listHolder = cloneListEl();
-  cloneSection.appendChild(listHolder);
-  wrap.appendChild(cloneSection);
-
-  container.appendChild(wrap);
+  if (!clones.length) {
+    box.appendChild(el('div', { textContent: 'No voice clones yet.', style: HELP_STYLE }));
+  } else {
+    for (const c of clones) {
+      const row = el('div', {
+        style: 'display:flex;align-items:center;gap:0.6rem;padding:0.4rem 0.55rem;border:1px solid var(--border-light);border-radius:var(--radius-md);background:var(--bg-surface);'
+      });
+      row.appendChild(el('span', {
+        textContent: c.name + '  (' + c.slug + '.wav)',
+        style: 'flex:1;font-size:0.85rem;color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'
+      }));
+      const del = el('button', { type: 'button', textContent: 'Delete', style: BTN_STYLE + 'color:var(--accent-rose);padding:0.3rem 0.65rem;' });
+      del.addEventListener('click', async () => { del.disabled = true; await removeClone(c.slug); renderCloneLibrary(slot, ctx); });
+      row.appendChild(del);
+      box.appendChild(row);
+    }
+  }
+  slot.appendChild(box);
 }
 
 // ---------------------------------------------------------------- icons
@@ -1262,7 +1151,14 @@ export async function activate(pluginHost) {
 
   registerCharFields();
 
-  disposers.push(host.ui.registerSettingsTab({ id: 'voice', label: 'Voice', render: renderSettings }));
+  // Declarative settings — the host renders + persists them and shows them as a
+  // subtab in the Plugins view. The plugin writes no settings DOM (except the
+  // clone-library escape-hatch slot).
+  if (typeof host.ui.registerSettings === 'function') {
+    disposers.push(host.ui.registerSettings(buildSettingsSchema()));
+  } else {
+    host.log('host has no ui.registerSettings — settings UI unavailable');
+  }
 
   // Per-message button — doubles as a stop toggle while ITS OWN message plays.
   disposers.push(host.ui.registerMessageAction({

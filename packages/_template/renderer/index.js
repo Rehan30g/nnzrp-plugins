@@ -10,30 +10,16 @@ const ICON =
   '<circle cx="12" cy="12" r="9"/></svg>';
 
 export async function activate(host) {
-  host.ui.registerSettingsTab({
-    id: 'main',
-    label: 'My Plugin',
-    render: async (container) => {
-      container.textContent = '';
-
-      const note = (await host.storage.get('note')) || '';
-      const input = document.createElement('input');
-      input.value = note;
-      input.placeholder = 'Type something — saved on blur';
-      input.style.cssText =
-        'width:100%;box-sizing:border-box;padding:0.5rem 0.65rem;background:var(--bg-surface);' +
-        'color:var(--text-main);border:1px solid var(--border-light);border-radius:var(--radius-md);font:inherit;';
-      input.addEventListener('change', () => {
-        host.storage.set('note', input.value);
-        host.ui.toast.success('Saved');
-      });
-
-      const wrap = document.createElement('div');
-      wrap.className = 'plugin-scope';
-      wrap.style.cssText = 'display:flex;flex-direction:column;gap:0.6rem;max-width:480px;color:var(--text-main);';
-      wrap.append(input);
-      container.append(wrap);
-    }
+  // Declarative settings — the host renders the form + auto-persists each field
+  // to host.storage[key], shown as a subtab in the Plugins view. No DOM code.
+  host.ui.registerSettings({
+    title: 'My Plugin',
+    sections: [{
+      fields: [
+        { key: 'note', type: 'text', label: 'Note', placeholder: 'Type something' },
+        { key: 'enabled', type: 'toggle', label: 'Do the thing', default: true }
+      ]
+    }]
   });
 
   host.ui.registerMessageAction({

@@ -7,7 +7,7 @@ a pure HTTP client and never starts, stops, or manages it.
 
 > Renamed from **Conversation Voice** (`com.nnzrp.voice`). Per-character voice
 > choices are read back under the old id, but plugin settings and uploaded voice
-> clones do not migrate — re-do those in the Voice tab after updating.
+> clones do not migrate — re-do those in the Voice subtab (Plugins view) after updating.
 
 ## Prerequisite: run a Pocket TTS server
 
@@ -45,7 +45,7 @@ Any co-located server implementing that contract works; it does not have to be
 
 ## What this plugin adds
 
-### "Voice" settings tab
+### "Voice" settings (a subtab in the app's Plugins view)
 
 | Field | Default | Notes |
 |---|---|---|
@@ -64,7 +64,7 @@ Every change is saved immediately (`host.storage`, namespaced to the plugin).
 ### Per-character fields
 
 - **Voice (Pocket TTS)** — dropdown: `(use plugin default)`, 26 built-in voices,
-  then one `Clone: <name>` entry per `.wav` uploaded in the Voice tab. A
+  then one `Clone: <name>` entry per `.wav` uploaded in the Voice subtab. A
   `clone:<slug>` value is sent by `speak()` as the `voice_wav` file part; a
   built-in name is sent as the `voice_url` field.
 - **Mute voice for this character** — toggle, default **off** (so the character
