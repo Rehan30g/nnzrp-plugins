@@ -1,0 +1,57 @@
+name: Build & publish plugin registry
+
+# Builds every plugin in packages/ into dist/ and publishes it to GitHub Pages.
+# Pages (not Release assets) is the host so the in-app Discover feature can fetch
+# registry.json / README.md / .nnzplugin cross-origin — GitHub Release assets
+# send no Access-Control-Allow-Origin, Pages does.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/**"
+      - "scripts/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - id: pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - run: npm install --no-audit --no-fund
+
+      - name: Build packages + registry
+        run: >
+          node scripts/build.mjs
+          --base-url "${{ steps.pages.outputs.base_url }}"
+          --repo "${{ github.repository }}"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

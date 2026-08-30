@@ -1,0 +1,16 @@
+{
+  "name": "nnzrp-plugins",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Plugin monorepo for NnzRP — builds .nnzplugin packages and the Discover registry.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "registry": "node scripts/build.mjs --registry-only",
+    "build:one": "node scripts/build.mjs --plugin"
+  },
+  "devDependencies": {
+    "adm-zip": "^0.5.18"
+  }
+}
