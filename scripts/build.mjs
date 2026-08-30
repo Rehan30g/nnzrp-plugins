@@ -44,7 +44,7 @@ let AdmZip;
 try {
   AdmZip = require('adm-zip');
 } catch {
-  console.error('[build] "adm-zip" belum terpasang. Jalankan dulu:  npm install');
+  console.error('[build] "adm-zip" is not installed. Run:  npm install');
   process.exit(1);
 }
 
@@ -60,19 +60,19 @@ function readManifest(pkgDir) {
   try {
     m = JSON.parse(readFileSync(p, 'utf-8'));
   } catch (e) {
-    throw new Error(`plugin.json bukan JSON valid di ${pkgDir}: ${e.message}`);
+    throw new Error(`plugin.json is not valid JSON in ${pkgDir}: ${e.message}`);
   }
   for (const k of REQUIRED) {
-    if (!m[k] || typeof m[k] !== 'string') throw new Error(`plugin.json di ${pkgDir} tidak punya "${k}" yang valid`);
+    if (!m[k] || typeof m[k] !== 'string') throw new Error(`plugin.json in ${pkgDir} is missing a valid "${k}"`);
   }
-  if (!ID_RE.test(m.id)) throw new Error(`plugin.json "id" tidak valid (reverse-DNS, tanpa "/" "\\" ".."): ${m.id}`);
+  if (!ID_RE.test(m.id)) throw new Error(`plugin.json "id" is invalid (reverse-DNS, no "/" "\\" ".."): ${m.id}`);
   if (m.engineApi && String(m.engineApi).split('.')[0] !== '1') {
-    throw new Error(`plugin.json "engineApi" harus major 1, dapat: ${m.engineApi}`);
+    throw new Error(`plugin.json "engineApi" must be major version 1, got: ${m.engineApi}`);
   }
   if (m.permissions !== undefined) {
-    if (!Array.isArray(m.permissions)) throw new Error(`plugin.json "permissions" harus array di ${pkgDir}`);
+    if (!Array.isArray(m.permissions)) throw new Error(`plugin.json "permissions" must be an array in ${pkgDir}`);
     for (const perm of m.permissions) {
-      if (!PERMISSIONS.has(perm)) throw new Error(`plugin.json "permissions" punya entri tak dikenal: ${perm}`);
+      if (!PERMISSIONS.has(perm)) throw new Error(`plugin.json "permissions" has an unknown entry: ${perm}`);
     }
   }
   return m;
@@ -92,7 +92,7 @@ function zipPackage(pkgDir, outFile) {
     }
   };
   walk(pkgDir, '');
-  if (!zip.getEntries().length) throw new Error(`tidak ada file untuk dikemas di ${pkgDir}`);
+  if (!zip.getEntries().length) throw new Error(`no files to package in ${pkgDir}`);
   zip.writeZip(outFile);
 }
 
@@ -111,18 +111,18 @@ function renderIndexHtml(reg) {
         <strong>${escapeHtml(p.name)}</strong>
         <code>${escapeHtml(p.id)}</code>
         <span class="ver">v${escapeHtml(p.version)}</span>
-        ${p.externalSetup ? '<span class="badge">butuh setup di luar app</span>' : ''}
-        ${p.hasBackend ? '<span class="badge b2">punya backend</span>' : ''}
+        ${p.externalSetup ? '<span class="badge">needs external setup</span>' : ''}
+        ${p.hasBackend ? '<span class="badge b2">has backend</span>' : ''}
       </div>
       <p>${escapeHtml(p.description)}</p>
       ${p.setupSummary ? `<p class="setup">${escapeHtml(p.setupSummary)}</p>` : ''}
       <div class="links">
         <a href="${escapeHtml(p.downloadUrl)}">.nnzplugin</a>
-        ${p.readmeUrl ? `<a href="${escapeHtml(p.readmeUrl)}">README / instalasi</a>` : ''}
+        ${p.readmeUrl ? `<a href="${escapeHtml(p.readmeUrl)}">README / setup</a>` : ''}
         <a href="${escapeHtml(p.homepage)}">source</a>
       </div>
     </li>`).join('');
-  return `<!doctype html><html lang="id"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NnzRP Plugins</title>
 <style>
@@ -141,8 +141,8 @@ function renderIndexHtml(reg) {
   p{margin:.5rem 0}
 </style></head><body>
 <h1>NnzRP Plugins</h1>
-<p>Machine feed: <a href="registry.json">registry.json</a> — dikonsumsi oleh fitur Discover di aplikasi NnzRP.
-Digenerate ${escapeHtml(reg.generatedAt)}.</p>
+<p>Machine feed: <a href="registry.json">registry.json</a> — consumed by the Discover feature in the NnzRP app.
+Generated ${escapeHtml(reg.generatedAt)}.</p>
 <ul>${rows}</ul>
 </body></html>`;
 }
@@ -154,7 +154,7 @@ let pkgDirs = readdirSync(packagesDir, { withFileTypes: true })
   .sort();
 if (onlyPlugin) pkgDirs = pkgDirs.filter((n) => n === onlyPlugin);
 if (!pkgDirs.length) {
-  console.error(onlyPlugin ? `[build] package "${onlyPlugin}" tidak ada` : '[build] tidak ada package di packages/');
+  console.error(onlyPlugin ? `[build] no package named "${onlyPlugin}"` : '[build] no packages found in packages/');
   process.exit(1);
 }
 
@@ -166,7 +166,7 @@ for (const name of pkgDirs) {
   const pkgDir = join(packagesDir, name);
   const m = readManifest(pkgDir);
   if (!m) {
-    console.warn(`[build] lewati ${name}/ (tanpa plugin.json)`);
+    console.warn(`[build] skipping ${name}/ (no plugin.json)`);
     continue;
   }
 
@@ -204,6 +204,7 @@ for (const name of pkgDirs) {
     hasBackend: !!m.backend,
     externalSetup: !!ext.externalSetup,
     setupSummary: typeof ext.setupSummary === 'string' ? ext.setupSummary : '',
+    externalProject: typeof ext.externalProject === 'string' ? ext.externalProject : null,
     tags: Array.isArray(ext.tags) ? ext.tags : [],
     minAppVersion: m.minAppVersion || null,
     iconUrl,

@@ -1,8 +1,9 @@
-// Conversation Voice — renderer entry
+// Pocket TTS Voice — renderer entry
 //
-// A pure HTTP client for the external "Pocket TTS" server that the user starts
-// themselves (D:\2026\UIRENDERING\run_server.bat). This plugin NEVER spawns or
-// manages that server. If /health is unreachable it says so, in Indonesian.
+// A pure HTTP client for a Pocket TTS server (https://github.com/kyutai-labs/
+// pocket-tts) that the user runs themselves (`pip install pocket-tts` then
+// `pocket-tts serve`, default http://localhost:8000). This plugin NEVER spawns
+// or manages that server. If /health is unreachable it says so.
 //
 // What this build does:
 //  1. Voice-clone LIBRARY: upload .wav files in the Voice settings tab; they
@@ -16,7 +17,7 @@
 //     file part — NOT a `voice` field, and NOT a local filesystem path. A
 //     built-in / URL voice goes in `voice_url`; an uploaded clone is sent as the
 //     `voice_wav` multipart file. The two are mutually exclusive.
-//  4. Stop control: a plugin-owned floating "Hentikan suara" button that appears
+//  4. Stop control: a plugin-owned floating "Stop voice" button that appears
 //     only while audio is playing / being synthesised, plus the per-message
 //     button doubles as stop while that same message is playing.
 //  5. Replay cache: the synthesised chunk Blobs for a message are kept in a
@@ -25,7 +26,12 @@
 //
 // Host API version targeted: 1.0
 
-const PLUGIN_KEY = 'com.nnzrp.voice';
+const PLUGIN_KEY = 'com.nnzrp.pocket-tts';
+// Plugin id before the rename from "Conversation Voice". `pluginDataOf()` still
+// reads per-character values stored under this key so an existing character's
+// voice choice survives the rename (plugin settings + uploaded clones do not
+// migrate automatically — re-do those in the Voice tab).
+const LEGACY_PLUGIN_KEY = 'com.nnzrp.voice';
 const MAX_TTS_CHARS = 4000;      // hard cap across the whole message
 const MAX_CHUNK_CHARS = 280;     // soft cap per synthesised chunk
 const MAX_CLONE_BYTES = 12 * 1024 * 1024;
@@ -113,7 +119,7 @@ let streamVoiceDesc = null;
 let streamBlobs = [];
 let streamEpoch = 0;
 
-// Plugin-owned "Hentikan suara" button. It replaces the old composer button,
+// Plugin-owned "Stop voice" button. It replaces the old composer button,
 // which chatView renders exactly once (no live refresh), so it could never be
 // shown/hidden per playback state. Built lazily; parked as the FIRST child of
 // the floating chat composer (`.chat-input-container`) while visible so it
@@ -150,7 +156,7 @@ async function loadConfig() {
       const v = await host.storage.get(key);
       if (v !== undefined && v !== null) raw[key] = v;
     } catch (e) {
-      host.log('gagal membaca config', key, e);
+      host.log('failed to read config', key, e);
     }
   }
   return normalizeCfg(raw);
@@ -161,7 +167,7 @@ async function setCfg(key, value) {
   try {
     await host.storage.set(key, value);
   } catch (e) {
-    host.log('gagal menyimpan config', key, e);
+    host.log('failed to save config', key, e);
   }
 }
 
@@ -182,14 +188,14 @@ async function loadClones() {
     const v = await host.storage.get('clones');
     if (Array.isArray(v)) stored = v;
   } catch (e) {
-    host.log('gagal membaca daftar clone', e);
+    host.log('failed to read clone list', e);
   }
   // Reconcile against what is actually on disk.
   let files = [];
   try {
     files = await host.assets.list();
   } catch (e) {
-    host.log('gagal list asset', e);
+    host.log('failed to list assets', e);
   }
   const onDisk = new Set((files || []).map((f) => f.name));
   clones = stored.filter((c) => c && c.slug && onDisk.has(c.slug + '.wav'));
@@ -206,14 +212,14 @@ async function saveClones() {
   try {
     await host.storage.set('clones', clones.map((c) => ({ slug: c.slug, name: c.name, size: c.size })));
   } catch (e) {
-    host.log('gagal menyimpan daftar clone', e);
+    host.log('failed to save clone list', e);
   }
 }
 
 async function addClone(file) {
   if (!file) return;
   if (file.size > MAX_CLONE_BYTES) {
-    host.ui.toast.error('File terlalu besar (maks ' + Math.round(MAX_CLONE_BYTES / 1048576) + ' MB).');
+    host.ui.toast.error('File too large (max ' + Math.round(MAX_CLONE_BYTES / 1048576) + ' MB).');
     return;
   }
   let slug = slugify(file.name);
@@ -227,27 +233,27 @@ async function addClone(file) {
   try {
     buf = await file.arrayBuffer();
   } catch (e) {
-    host.ui.toast.error('Gagal membaca file.');
+    host.ui.toast.error('Failed to read the file.');
     return;
   }
   try {
     await host.assets.write(slug + '.wav', buf);
   } catch (e) {
-    host.log('asset write gagal', e);
-    host.ui.toast.error('Gagal menyimpan file ke direktori plugin.');
+    host.log('asset write failed', e);
+    host.ui.toast.error('Failed to save the file to the plugin directory.');
     return;
   }
   clones.push({ slug, name: file.name.replace(/\.[a-z0-9]+$/i, '') || slug, size: file.size });
   await saveClones();
   registerCharFields();
-  host.ui.toast.success('Voice clone ditambahkan: ' + slug + '.wav');
+  host.ui.toast.success('Voice clone added: ' + slug + '.wav');
 }
 
 async function removeClone(slug) {
   try {
     await host.assets.delete(slug + '.wav');
   } catch (e) {
-    host.log('asset delete gagal', e);
+    host.log('asset delete failed', e);
   }
   clones = clones.filter((c) => c.slug !== slug);
   await saveClones();
@@ -278,9 +284,9 @@ function ensureStopButton() {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = STOP_BTN_CLASS + ' plugin-scope';
-  btn.title = 'Hentikan suara';
-  btn.setAttribute('aria-label', 'Hentikan suara');
-  btn.innerHTML = STOP_SVG + '<span>Hentikan suara</span>';
+  btn.title = 'Stop voice';
+  btn.setAttribute('aria-label', 'Stop voice');
+  btn.innerHTML = STOP_SVG + '<span>Stop voice</span>';
   btn.addEventListener('click', () => stopAudio(true));
   btn.hidden = true;
 
@@ -432,7 +438,11 @@ function splitIntoChunks(text) {
 // ---------------------------------------------------------------- voice resolve
 
 function pluginDataOf(character) {
-  return (character && character.pluginData && character.pluginData[PLUGIN_KEY]) || {};
+  const pd = character && character.pluginData;
+  if (!pd) return {};
+  // Prefer the current id; fall back to the pre-rename id so an existing
+  // character's stored voice/mute still applies until it is re-saved.
+  return pd[PLUGIN_KEY] || pd[LEGACY_PLUGIN_KEY] || {};
 }
 
 function isRemoteVoiceUrl(s) {
@@ -453,7 +463,7 @@ function resolveVoice(character) {
     if (isRemoteVoiceUrl(legacy)) return { kind: 'url', url: legacy };
     if (!legacyPathWarned) {
       legacyPathWarned = true;
-      host.log('voiceClonePath lama diabaikan — endpoint /tts tak menerima path lokal, hanya nama bawaan / URL http(s):// / hf://:', legacy);
+      host.log('legacy voiceClonePath ignored — the /tts endpoint takes no local path, only a built-in name / http(s):// / hf:// URL:', legacy);
     }
     // fall through to voiceId / default
   }
@@ -462,12 +472,12 @@ function resolveVoice(character) {
   if (v.startsWith('clone:')) {
     const slug = v.slice(6).trim();
     if (slug && clones.some((c) => c.slug === slug)) return { kind: 'clone', slug };
-    host.log('voice clone tidak ditemukan (file hilang?), pakai voice default:', slug);
+    host.log('voice clone not found (file missing?), using the default voice:', slug);
     return { kind: 'default' };
   }
   if (v) {
     if (BUILTIN_VOICES.indexOf(v) === -1) {
-      host.log('voiceId bukan salah satu suara bawaan yang dikenal — tetap dikirim apa adanya:', v);
+      host.log('voiceId is not one of the known built-in voices — sent as-is anyway:', v);
     }
     return { kind: 'builtin', name: v };
   }
@@ -492,7 +502,7 @@ function voiceDescKey(d) {
   return 'default:' + (cfg.defaultVoice || DEFAULTS.defaultVoice);
 }
 
-// Muted only when the per-character "Bisukan" toggle is explicitly on.
+// Muted only when the per-character "Mute" toggle is explicitly on.
 // (Older builds stored an `enabled` flag that a form bug forced to false for
 // every edited character - it is deliberately ignored now.)
 function voiceEnabledFor(character) {
@@ -508,7 +518,7 @@ async function freshCharacter(character) {
       const f = await host.data.getCharacter(character.id);
       if (f) return f;
     } catch (e) {
-      host.log('refetch character gagal', e);
+      host.log('character refetch failed', e);
     }
   }
   return character;
@@ -596,7 +606,7 @@ function fetchTTS(text, voiceDesc, signal) {
     prep = host.assets.read(voiceDesc.slug + '.wav').then((ab) => {
       fd.append('voice_wav', new Blob([ab], { type: 'audio/wav' }), voiceDesc.slug + '.wav');
     }, () => {
-      const err = new Error('file voice clone "' + voiceDesc.slug + '.wav" tidak terbaca di direktori plugin');
+      const err = new Error('voice clone file "' + voiceDesc.slug + '.wav" could not be read in the plugin directory');
       err._noServer = true;
       throw err;
     });
@@ -629,13 +639,13 @@ function fetchTTS(text, voiceDesc, signal) {
         if (res) {
           try { body = (await res.text() || '').trim().slice(0, 300); } catch (e) { /* ignore */ }
         }
-        const code = res ? res.status : 'tanpa respons';
-        const err = new Error('server membalas ' + code + (body ? ' — ' + body : ''));
+        const code = res ? res.status : 'no response';
+        const err = new Error('server responded ' + code + (body ? ' — ' + body : ''));
         err._http = true;
         throw err;
       }
       const blob = await res.blob();
-      if (!blob || !blob.size) throw new Error('audio kosong dari server');
+      if (!blob || !blob.size) throw new Error('empty audio from server');
       return blob;
     })
     .catch((e) => {
@@ -644,7 +654,7 @@ function fetchTTS(text, voiceDesc, signal) {
       // "user stopped, exit now". A timer abort must surface as a plain
       // skippable error instead, or it would kill the whole consumer run.
       if (e && e.name === 'AbortError' && !(signal && signal.aborted)) {
-        const err = new Error('waktu tunggu server TTS habis (' + Math.round(TTS_REQUEST_TIMEOUT_MS / 1000) + ' dtk)');
+        const err = new Error('TTS server timed out (' + Math.round(TTS_REQUEST_TIMEOUT_MS / 1000) + 's)');
         err._timeout = true;
         throw err;
       }
@@ -671,7 +681,7 @@ function playBlob(blob, myEpoch) {
       if (failsafe) return;
       const d = isFinite(audio.duration) ? audio.duration : 30;
       const ms = Math.min(Math.max(d * 2, 10) * 1000, 10 * 60 * 1000);
-      failsafe = setTimeout(() => { host.log('playback failsafe: audio tidak selesai-selesai, lanjut'); done(); }, ms);
+      failsafe = setTimeout(() => { host.log('playback failsafe: audio never ended, moving on'); done(); }, ms);
     };
     const done = () => {
       if (failsafe) { clearTimeout(failsafe); failsafe = null; }
@@ -685,7 +695,7 @@ function playBlob(blob, myEpoch) {
     audio.onloadedmetadata = armFailsafe;
     audio.onended = done;
     audio.onerror = done;
-    audio.play().catch((e) => { host.log('audio.play() ditolak', e); done(); });
+    audio.play().catch((e) => { host.log('audio.play() rejected', e); done(); });
   });
 }
 
@@ -705,13 +715,13 @@ function reportSynthError(e, isFirst) {
   if (now - lastSynthErrorToast < 8000) return;
   lastSynthErrorToast = now;
   if (e && e._http) {
-    host.ui.toast.error('TTS gagal: ' + e.message + '. Pastikan Pocket TTS aktif.');
+    host.ui.toast.error('TTS failed: ' + e.message + '. Make sure Pocket TTS is running.');
   } else if (e && e._noServer) {
-    host.ui.toast.error('TTS gagal: ' + e.message + '.');
+    host.ui.toast.error('TTS failed: ' + e.message + '.');
   } else if (isFirst) {
-    host.ui.toast.error('TTS gagal: server tidak aktif — jalankan run_server.bat di D:\\2026\\UIRENDERING');
+    host.ui.toast.error('TTS failed: the Pocket TTS server at ' + cfg.serverUrl + ' is not reachable. Start it with: pocket-tts serve');
   } else {
-    host.ui.toast.error('TTS terputus: ' + (e && e.message ? e.message : 'kesalahan jaringan') + '.');
+    host.ui.toast.error('TTS interrupted: ' + (e && e.message ? e.message : 'network error') + '.');
   }
 }
 
@@ -761,7 +771,7 @@ async function runConsumer() {
       if (item.epoch !== playEpoch) { prefetch = null; continue; }
 
       if (typeof item.finalize === 'function') {
-        try { item.finalize(); } catch (e) { host.log('finalize gagal', e); }
+        try { item.finalize(); } catch (e) { host.log('finalize failed', e); }
         prefetch = null;
         continue;
       }
@@ -778,7 +788,7 @@ async function runConsumer() {
       } catch (e) {
         if (e && e.name === 'AbortError') return;
         if (myEpoch !== playEpoch) return;
-        host.log('TTS gagal — kalimat ini dilewati, lanjut ke berikutnya', e);
+        host.log('TTS failed — skipping this sentence, moving to the next', e);
         reportSynthError(e, doneCount === 0);
         // Poison the replay bag (a null blob makes cachePut reject the whole
         // entry) so a partially-synthesised run is never cached, then move on.
@@ -1028,7 +1038,7 @@ function toggleBlock(text, checked, onChange, helpText) {
 function cloneListEl() {
   const box = el('div', { style: 'display:flex;flex-direction:column;gap:0.4rem;' });
   if (!clones.length) {
-    box.appendChild(el('div', { textContent: 'Belum ada voice clone.', style: HELP_STYLE }));
+    box.appendChild(el('div', { textContent: 'No voice clones yet.', style: HELP_STYLE }));
     return box;
   }
   for (const c of clones) {
@@ -1040,7 +1050,7 @@ function cloneListEl() {
       textContent: c.name + '  (' + c.slug + '.wav)',
       style: 'flex:1;font-size:0.85rem;color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'
     }));
-    const del = el('button', { type: 'button', textContent: 'Hapus', style: BTN_STYLE + 'color:var(--accent-rose);padding:0.35rem 0.7rem;' });
+    const del = el('button', { type: 'button', textContent: 'Delete', style: BTN_STYLE + 'color:var(--accent-rose);padding:0.35rem 0.7rem;' });
     del.addEventListener('click', async () => {
       del.disabled = true;
       await removeClone(c.slug);
@@ -1062,8 +1072,8 @@ function renderSettings(container) {
 
   wrap.appendChild(el('p', {
     textContent:
-      'Server Pocket TTS dijalankan terpisah lewat run_server.bat di D:\\2026\\UIRENDERING. ' +
-      'Plugin ini hanya klien HTTP dan tidak pernah menjalankan server.',
+      'The Pocket TTS server runs separately (pip install pocket-tts, then pocket-tts serve). ' +
+      'This plugin is only an HTTP client and never starts the server. See github.com/kyutai-labs/pocket-tts.',
     style: HELP_STYLE + 'margin:0;'
   }));
 
@@ -1076,10 +1086,10 @@ function renderSettings(container) {
     urlInput.value = v;
     setCfg('serverUrl', v);
   });
-  wrap.appendChild(fieldBlock('URL server', urlInput, 'Default: ' + DEFAULTS.serverUrl));
+  wrap.appendChild(fieldBlock('Server URL', urlInput, 'Default: ' + DEFAULTS.serverUrl));
 
   // Test connection
-  const testBtn = el('button', { type: 'button', textContent: 'Tes koneksi', style: BTN_STYLE });
+  const testBtn = el('button', { type: 'button', textContent: 'Test connection', style: BTN_STYLE });
   const testResult = el('span', { style: 'font-size:0.85rem;color:var(--text-dim);' });
   const testRow = el('div', {
     style: 'display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;', children: [testBtn, testResult]
@@ -1087,64 +1097,64 @@ function renderSettings(container) {
   testBtn.addEventListener('click', async () => {
     testBtn.disabled = true;
     testResult.style.color = 'var(--text-dim)';
-    testResult.textContent = 'Mengecek...';
+    testResult.textContent = 'Checking...';
     const base = urlInput.value.trim().replace(/\/+$/, '') || DEFAULTS.serverUrl;
     try {
       const r = await host.net.fetch(base + '/health', { method: 'GET' });
       const j = await r.json().catch(() => null);
       if (r.ok && j && j.status === 'healthy') {
         testResult.style.color = 'var(--accent-emerald)';
-        testResult.textContent = 'Server aktif (healthy).';
+        testResult.textContent = 'Server is up (healthy).';
       } else {
         testResult.style.color = 'var(--accent-rose)';
-        testResult.textContent = 'Server menjawab tapi tidak sehat (HTTP ' + r.status + ').';
+        testResult.textContent = 'Server responded but is not healthy (HTTP ' + r.status + ').';
       }
     } catch (e) {
       testResult.style.color = 'var(--accent-rose)';
-      testResult.textContent = 'Tidak bisa terhubung — jalankan run_server.bat di D:\\2026\\UIRENDERING.';
+      testResult.textContent = 'Cannot connect. Start the Pocket TTS server: pocket-tts serve';
     } finally {
       testBtn.disabled = false;
     }
   });
-  wrap.appendChild(fieldBlock('Status server', testRow, null));
+  wrap.appendChild(fieldBlock('Server status', testRow, null));
 
   // Autoplay
   wrap.appendChild(toggleBlock(
-    'Putar otomatis tiap balasan karakter selesai',
+    'Play automatically when a character reply finishes',
     cfg.autoplay,
     (v) => setCfg('autoplay', v),
-    'Kalau mati, suara hanya diputar lewat tombol pada tiap pesan.'
+    'When off, voice only plays via the button on each message.'
   ));
 
   // Stream chunks (near-realtime)
   wrap.appendChild(toggleBlock(
-    'Putar per kalimat (mulai lebih cepat)',
+    'Play sentence by sentence (start sooner)',
     cfg.streamChunks,
     (v) => setCfg('streamChunks', v),
-    'Balasan dipecah per kalimat dan disintesis berurutan sambil kalimat sebelumnya diputar — ' +
-    'audio pertama keluar hampir seketika alih-alih menunggu seluruh klip. Matikan untuk satu file utuh.'
+    'The reply is split per sentence and synthesised in order while the previous one plays — ' +
+    'the first audio comes out almost instantly instead of waiting for the whole clip. Turn off for one whole file.'
   ));
 
   // Speak while the reply is still streaming
   wrap.appendChild(toggleBlock(
-    'Bacakan sambil respons masih mengalir',
+    'Read while the response is still streaming',
     cfg.speakWhileStreaming,
     (v) => setCfg('speakWhileStreaming', v),
-    "Mulai membacakan tiap kalimat begitu selesai, tanpa menunggu balasan lengkap. " +
-    "Mode 'Hanya dialog' tetap menunggu balasan selesai."
+    "Start reading each sentence as soon as it is complete, without waiting for the full reply. " +
+    "'Dialogue only' mode still waits for the reply to finish."
   ));
 
   // Read mode
   const modeSel = el('select', { style: INPUT_STYLE });
-  modeSel.appendChild(el('option', { value: 'full', textContent: 'Seluruh teks balasan' }));
-  modeSel.appendChild(el('option', { value: 'dialogue', textContent: 'Hanya dialog di dalam tanda kutip' }));
+  modeSel.appendChild(el('option', { value: 'full', textContent: 'Whole reply text' }));
+  modeSel.appendChild(el('option', { value: 'dialogue', textContent: 'Only dialogue inside quotes' }));
   modeSel.value = cfg.readMode;
   modeSel.addEventListener('change', () => setCfg('readMode', modeSel.value === 'dialogue' ? 'dialogue' : 'full'));
-  wrap.appendChild(fieldBlock('Mode baca', modeSel, 'Mode dialog otomatis kembali ke seluruh teks kalau tidak ada tanda kutip.'));
+  wrap.appendChild(fieldBlock('Read mode', modeSel, 'Dialogue mode falls back to the whole text when there are no quotes.'));
 
   // Stop on new
   wrap.appendChild(toggleBlock(
-    'Hentikan audio yang sedang berjalan saat ada balasan baru',
+    'Stop the currently playing audio when a new reply arrives',
     cfg.stopOnNew,
     (v) => setCfg('stopOnNew', v),
     null
@@ -1156,9 +1166,9 @@ function renderSettings(container) {
   voiceSel.value = BUILTIN_VOICES.indexOf(cfg.defaultVoice) >= 0 ? cfg.defaultVoice : DEFAULTS.defaultVoice;
   voiceSel.addEventListener('change', () => setCfg('defaultVoice', voiceSel.value));
   wrap.appendChild(fieldBlock(
-    'Voice default',
+    'Default voice',
     voiceSel,
-    'Dipakai kalau karakter belum memilih voice sendiri. ' + BUILTIN_VOICES.length + ' suara bawaan Pocket TTS.'
+    'Used when a character has not picked its own voice. ' + BUILTIN_VOICES.length + ' built-in Pocket TTS voices.'
   ));
 
   // Voice-clone library
@@ -1167,13 +1177,13 @@ function renderSettings(container) {
     textContent: 'Voice clone', style: 'font-size:0.85rem;font-weight:600;color:var(--text-main);'
   }));
   cloneSection.appendChild(el('div', {
-    textContent: 'Unggah file .wav (mono, sekitar 10-20 detik). File disimpan di direktori data plugin, ' +
-      'lalu bisa dipilih per karakter di form karakter (opsi "Clone: ...") dan dikirim ke server sebagai bagian file voice_wav.',
+    textContent: 'Upload a .wav file (mono, roughly 10-20 seconds). The file is stored in the plugin data directory, ' +
+      'then selectable per character in the character form (the "Clone: ..." option) and sent to the server as the voice_wav file part.',
     style: HELP_STYLE
   }));
 
   const fileInput = el('input', { type: 'file', accept: '.wav,audio/wav,audio/x-wav', style: 'display:none;' });
-  const uploadBtn = el('button', { type: 'button', textContent: 'Unggah .wav', style: BTN_STYLE });
+  const uploadBtn = el('button', { type: 'button', textContent: 'Upload .wav', style: BTN_STYLE });
   uploadBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
     const f = fileInput.files && fileInput.files[0];
@@ -1216,7 +1226,7 @@ function registerCharFields() {
     try { charFieldDisposer(); } catch (e) { /* ignore */ }
     charFieldDisposer = null;
   }
-  const voiceOptions = [{ value: '', label: '(pakai default plugin)' }]
+  const voiceOptions = [{ value: '', label: '(use plugin default)' }]
     .concat(BUILTIN_VOICES.map((v) => ({ value: v, label: v })))
     .concat(clones.map((c) => ({ value: 'clone:' + c.slug, label: 'Clone: ' + c.name })));
 
@@ -1226,14 +1236,14 @@ function registerCharFields() {
       label: 'Voice (Pocket TTS)',
       type: 'select',
       options: voiceOptions,
-      help: 'Suara bawaan Pocket TTS, atau salah satu voice clone yang sudah diunggah di tab Voice.'
+      help: 'A built-in Pocket TTS voice, or one of the voice clones uploaded in the Voice tab.'
     },
     {
       key: 'muted',
-      label: 'Bisukan suara untuk karakter ini',
+      label: 'Mute voice for this character',
       type: 'toggle',
       default: false,
-      help: 'Biarkan mati agar karakter ini bersuara. Nyalakan hanya kalau ingin karakter tertentu tidak dibacakan.'
+      help: 'Leave off so this character has a voice. Turn on only when you want a specific character not to be read aloud.'
     }
   ]);
 }
@@ -1244,7 +1254,7 @@ export async function activate(pluginHost) {
   host = pluginHost;
 
   if (host.apiVersion !== '1.0') {
-    host.log('peringatan: apiVersion host tak dikenal:', host.apiVersion);
+    host.log('warning: unknown host apiVersion:', host.apiVersion);
   }
 
   cfg = await loadConfig();
@@ -1258,7 +1268,7 @@ export async function activate(pluginHost) {
   disposers.push(host.ui.registerMessageAction({
     id: 'play',
     icon: SPEAKER_SVG,
-    title: 'Putar suara',
+    title: 'Play voice',
     visible: (msg) => !!msg && msg.role === 'assistant',
     onClick: async (msg, ctx) => {
       // Doubles as a stop toggle ONLY while this message's run is actually
@@ -1300,7 +1310,7 @@ export async function activate(pluginHost) {
   // Fired ~50ms-throttled from chatView's streaming renderer. Reads each
   // just-finished sentence aloud without waiting for the whole reply.
   disposers.push(host.events.on('assistant-message-chunk', (payload) => {
-    onAssistantChunk(payload).catch((e) => host.log('streaming chunk gagal', e));
+    onAssistantChunk(payload).catch((e) => host.log('streaming chunk failed', e));
   }));
 
   // chatView emits this when a generation dies without a complete event —
@@ -1354,7 +1364,7 @@ export async function activate(pluginHost) {
       if (!voiceEnabledFor(ch)) return;
       await speak(message, ch);
     } catch (e) {
-      host.log('autoplay gagal', e);
+      host.log('autoplay failed', e);
     }
   }));
 
@@ -1364,7 +1374,7 @@ export async function activate(pluginHost) {
     clearAudioCache();
   }));
 
-  host.log('Conversation Voice aktif. Server:', cfg.serverUrl, '| clone:', clones.length);
+  host.log('Pocket TTS Voice active. Server:', cfg.serverUrl, '| clones:', clones.length);
 }
 
 export function deactivate() {
@@ -1386,6 +1396,6 @@ export function deactivate() {
   }
   while (disposers.length) {
     const d = disposers.pop();
-    try { if (typeof d === 'function') d(); } catch (e) { if (host) host.log('gagal dispose', e); }
+    try { if (typeof d === 'function') d(); } catch (e) { if (host) host.log('dispose failed', e); }
   }
 }

@@ -17,7 +17,7 @@ does not change that — it only builds and distributes packages.
 nnzrp-plugins/
 ├── packages/
 │   ├── _template/           copy this to start a new plugin (ignored by the build)
-│   └── conversation-voice/   → id com.nnzrp.voice  (Pocket TTS reader; needs an external server)
+│   └── pocket-tts/          → id com.nnzrp.pocket-tts  (Pocket TTS reader; needs an external server)
 ├── scripts/
 │   └── build.mjs            packages/* → dist/ + registry.json + index.html
 ├── .github/workflows/
@@ -36,7 +36,7 @@ at the **root**, `renderer/index.js`, optional `backend/index.js`, `assets/`,
 ```
 npm install
 npm run build                 # all packages → dist/
-npm run build:one conversation-voice
+npm run build:one pocket-tts
 npm run registry              # regenerate registry.json only (no re-zip)
 
 # override the URL baked into registry.json (CI passes the real Pages URL):
@@ -71,24 +71,24 @@ only ever needs its URL.
   "baseUrl": "https://rehan30g.github.io/nnzrp-plugins",
   "plugins": [
     {
-      "id": "com.nnzrp.voice",
-      "name": "Conversation Voice",
-      "version": "1.5.1",
+      "id": "com.nnzrp.pocket-tts",
+      "name": "Pocket TTS Voice",
+      "version": "1.6.0",
       "description": "…",
       "author": "NnzRP",
       "engineApi": "1.0",
       "permissions": ["network", "storage"],
       "hasBackend": false,
       "externalSetup": true,            // needs setup OUTSIDE the app — Discover must surface the README first
-      "setupSummary": "Butuh server Pocket TTS berjalan terpisah …",
-      "tags": ["tts", "audio", "voice"],
+      "setupSummary": "Requires a running Pocket TTS server (pip install pocket-tts; pocket-tts serve) …",
+      "tags": ["tts", "audio", "voice", "pocket-tts"],
       "minAppVersion": null,
-      "iconUrl":     "https://…/plugins/com.nnzrp.voice/icon.svg",
-      "readmeUrl":   "https://…/plugins/com.nnzrp.voice/README.md",
-      "downloadUrl": "https://…/plugins/com.nnzrp.voice/conversation-voice-1.5.1.nnzplugin",
+      "iconUrl":     "https://…/plugins/com.nnzrp.pocket-tts/icon.svg",
+      "readmeUrl":   "https://…/plugins/com.nnzrp.pocket-tts/README.md",
+      "downloadUrl": "https://…/plugins/com.nnzrp.pocket-tts/pocket-tts-1.6.0.nnzplugin",
       "sha256": "…",                    // verify the download before extracting
       "sizeBytes": 12345,
-      "homepage": "https://github.com/Rehan30g/nnzrp-plugins/tree/main/packages/conversation-voice",
+      "homepage": "https://github.com/Rehan30g/nnzrp-plugins/tree/main/packages/pocket-tts",
       "updatedAt": "2026-08-30T00:00:00.000Z"
     }
   ]
@@ -146,6 +146,6 @@ installed one.
   `engineApi`.
 - The app repo's own `plugins/` directory is for *first-party bundled* plugins
   that ship inside the app. This repo is for everything installed at runtime.
-- `conversation-voice` currently also has a working copy in the app repo for
+- `pocket-tts` currently also has a working copy in the app repo for
   local dev seeding; this repo is its distribution source of truth. Keep the two
   in sync or, once Discover lands, drop the app-repo copy.
